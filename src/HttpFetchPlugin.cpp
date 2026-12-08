@@ -163,10 +163,11 @@ void HttpFetchPlugin::Reload() {
     // from the config are kept alive but disabled (worker skips them, value
     // becomes the placeholder). Reordering takes effect after restart.
 
-    std::vector<bool> matched(m_items.size(), false);
+    const size_t existing = m_items.size();
+    std::vector<bool> matched(existing, false);
     for (const auto& nic : newCfg.items) {
         bool found = false;
-        for (size_t i = 0; i < m_items.size(); ++i) {
+        for (size_t i = 0; i < existing; ++i) {
             if (matched[i]) continue;
             if (m_items[i]->StableId() == nic.id) {
                 m_items[i]->UpdateConfig(nic);
