@@ -2,6 +2,7 @@
 
 #define IDD_MAIN_OPTIONS    101
 #define IDD_EDIT_ITEM       102
+#define IDD_CURL_IMPORT     103
 
 // Main dialog
 #define IDC_INTERVAL        1001
@@ -32,6 +33,10 @@
 #define IDC_TIMEOUT         1114
 #define IDC_TEST            1115
 #define IDC_TEST_RESULT     1116
+#define IDC_TIMEZONE        1117
+#define IDC_ACTIVE_HOURS    1118
+#define IDC_CURL_IMPORT     1119
+#define IDC_FORMAT          1120
 
 // Static labels in edit dialog (so we can SetWindowText in Chinese at runtime)
 #define IDC_LBL_NAME        1201
@@ -48,3 +53,7 @@
 #define IDC_LBL_PLACEHOLDER 1212
 #define IDC_LBL_INTERVAL_IT 1213
 #define IDC_LBL_TIMEOUT     1214
+#define IDC_LBL_TIMEZONE    1215
+#define IDC_LBL_ACTIVE      1216
+#define IDC_CURL_TEXT       1301
+#define IDC_LBL_CURL        1302

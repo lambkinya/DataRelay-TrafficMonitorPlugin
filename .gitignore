@@ -1,6 +1,7 @@
 build/
 build64/
 out/
+third_party/
 *.exe
 *.obj
 *.o

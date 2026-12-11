@@ -1,148 +1,126 @@
-# TMFetchPlugin
+# DataRelay
 
-[![Release](https://img.shields.io/github/v/release/bestK/TMFetchPlugin)](https://github.com/bestK/TMFetchPlugin/releases/latest)
-[![Build](https://github.com/bestK/TMFetchPlugin/actions/workflows/release.yml/badge.svg)](https://github.com/bestK/TMFetchPlugin/actions/workflows/release.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
-
-A generic HTTP / JSON fetcher plugin for [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor).
-Point it at any REST API, write a one-line **display template** mixing literal
-text with `$.path.x` references, and the resolved value is rendered onto your
-TrafficMonitor taskbar / main window on a configurable schedule.
+TrafficMonitor 的 HTTP / JSON 插件。给它一个接口，用显示模板把结果画到任务栏上。每个项目有自己的地址、方法、请求头、Body、间隔和超时。
 
 ```
 电量:$.battery.level%  状态:$.status     ->     电量:76%  状态:OK
+真人: $( $.a - $.b )                    ->     真人: 4068
 ```
 
-Multiple items are supported, each with its own URL / headers / body / template /
-interval / timeout.
+## 来源
 
-## Features
+DataRelay 基于 [TMFetchPlugin](https://github.com/bestK/TMFetchPlugin)（bestK，MIT）。原项目已不再更新。这个版本保留了它的抓取和显示模板，并修过运行中的问题，另外加上了请求时间函数、运行时段、模板四则运算和 cURL 导入。
 
--   **Free-form display template.** Just write text and drop `$.path.x` references
-    inline. The scanner finds them greedily; everything else is literal. `$$`
-    emits a literal `$`. `${...}` braces form is also accepted.
--   **Multi-line via `\n`.** Templates with newlines are rendered through the
-    plugin's own GDI draw path (`IsCustomDraw + DrawItem`), so each line gets
-    its own row inside the same item slot. Single-line templates fall through
-    to TrafficMonitor's default draw and inherit the user's TM theme/colours.
--   **JSONPath subset:** `.key`, `['key']`, `[N]` (negatives ok, e.g. `[-1]`), and
-    `..key` recursive descent.
--   **Per-item refresh** on a background worker thread. The TrafficMonitor UI
-    thread is never blocked, even on slow / failing endpoints.
--   **In-app options dialog** with a live **Test** button: shows status, raw
-    response, and the rendered template before you save.
--   **HTTP / HTTPS via WinHTTP** — no runtime dependencies, no MSVC redist.
--   **Per-item method, headers, body, timeout.**
--   **Hot-reload:** edits to existing items take effect immediately.
+## 功能
 
-## Install
+- 显示模板里直接写字，用 `$.路径` 代入 JSON 字段。`$$` 输出一个 `$`，`${$.路径}` 仍可用。
+- `$( )` 做加减乘除，里面可以写数字和 `$.路径`。路径缺失、不是数字或除以零时，整个表达式显示为 `--`。
+- 模板里的 `\n` 会分成多行绘制。单行仍走 TrafficMonitor 自己的绘制，跟随它的字体和颜色。
+- JSON 路径支持 `.key`、`['key']`、`[N]`（可用负数，如 `[-1]`）和 `..key`。
+- URL、请求头和 Body 在发送前展开 `{{ }}`。函数写错或括号不配对时不发请求，任务栏显示 `表达式错误:`。
+- 时区留空表示本机时区，也可以写 `local`、`Z`、`UTC`、`+08:00`、`+0800`、`+08`。
+- 运行时段写成 `08:00-18:00`，结束时刻不包含在内，`24:00` 只能做结束。开始大于结束表示跨夜。时段外不发请求，任务栏保留模板文字，数值换成 `--`，例如 `访客: 20` 变成 `访客: --`。留空表示全天。
+- 可以从 cURL 命令填入方法、URL、请求头和 Body。只解析，不执行。
+- 用 WinHTTP 发 HTTP / HTTPS，走系统代理，没有额外运行库。请求在后台线程里串行执行。
+- 编辑已有项目会马上生效。新增、删除和排序要重启 TrafficMonitor 后才会反映到任务栏。
 
-Grab the matching DLL from the [latest release](https://github.com/bestK/TMFetchPlugin/releases/latest):
+### 请求时间函数
 
-| TrafficMonitor.exe                | Use this DLL            |
-| --------------------------------- | ----------------------- |
-| **32-bit / x86** (official build) | `TMFetchPlugin-x86.dll` |
-| **64-bit / x64**                  | `TMFetchPlugin-x64.dll` |
+这些函数只出现在 URL、请求头和 Body 里，显示模板不展开它们。
 
-Drop the file into TrafficMonitor's `plugins/` directory and restart
-TrafficMonitor. Then enable the items you want via
-_选项 → 插件管理 → TMFetchPlugin → 配置_.
+| 函数 | 结果 |
+| --- | --- |
+| `now()` | 当前时刻 |
+| `start_of_day()` | 当天 00:00:00.000 |
+| `end_of_day()` | 当天 23:59:59.999 |
+| `add_days(t, n)` | 在时刻 `t` 上加减整天 |
+| `utc(t)` | `2026-12-07T16:00:00.000Z` 这种 UTC 时间 |
+| `unix_ms(t)` | 毫秒时间戳 |
+| `unix_s(t)` | 秒时间戳 |
 
-> Bitness mismatch fails to load with `不是有效的 Win32 程序`. Quick check of
-> your TrafficMonitor.exe:
->
-> ```pwsh
-> $b = [IO.File]::ReadAllBytes("path\to\TrafficMonitor.exe")
-> $o = [BitConverter]::ToInt32($b, 60)
-> switch ([BitConverter]::ToUInt16($b, $o + 4)) {
->     0x14c { "x86 (Win32)" }; 0x8664 { "x64" }
-> }
-> ```
+单独写出的时间默认按 `utc()` 格式化。在 UTC+8 的中午，当天起止是：
 
-## Build from source
+```
+{{utc(start_of_day())}}    ->    2026-12-07T16:00:00.000Z
+{{utc(end_of_day())}}      ->    2026-12-08T15:59:59.999Z
+```
 
-Windows + C++17 compiler (MSVC recommended; MinGW also works).
+## 安装
+
+把 `DataRelay.dll` 放进 TrafficMonitor 的 `plugins/` 目录，重启。到 **选项 → 插件管理 → DataRelay → 配置** 里添加项目。
+
+官方 TrafficMonitor 通常是 32 位，本仓库默认编出来的是 64 位。位数不一致时会报「不是有效的 Win32 程序」。同一个目录里不要同时留下旧的 `TMFetchPlugin.dll`。
 
 ```pwsh
-# x86 (matches official TrafficMonitor.exe)
+$b = [IO.File]::ReadAllBytes("path\to\TrafficMonitor.exe")
+$o = [BitConverter]::ToInt32($b, 60)
+switch ([BitConverter]::ToUInt16($b, $o + 4)) {
+    0x14c { "x86 (Win32)" }; 0x8664 { "x64" }
+}
+```
+
+配置文件是插件目录下的 `DataRelay.ini`。从旧版升级时，把原来的 `TMFetchPlugin.ini` 改成这个名字再启动。若启动时这个文件还不存在，插件会写一份示例配置。
+
+## 编译
+
+需要 Windows 和 C++17。推荐 MSVC。
+
+```pwsh
+# 32 位，对应官方 TrafficMonitor
 cmake -A Win32 -B build
 cmake --build build --config Release
 
-# x64
+# 64 位
 cmake -A x64 -B build64
 cmake --build build64 --config Release
 ```
 
-First configure auto-downloads the single-header
-[`nlohmann/json`](https://github.com/nlohmann/json) v3.11.3.
-Output DLL: `build/Release/TMFetchPlugin.dll`.
+第一次配置会下载 [`nlohmann/json`](https://github.com/nlohmann/json) v3.11.3，以及 [Scintilla](https://www.scintilla.org/) 5.5.7。这两份依赖不在仓库里。64 位产物是 `build64/Release/DataRelay.dll`。
 
-## Configure
+## 配置
 
-The in-app options dialog is the recommended path: every field is editable, and
-the **Test** button shows you the rendered output before you save.
-
-Under the hood, settings live in `TMFetchPlugin.ini` inside TrafficMonitor's
-plugin config directory. Hand-editing is also fine:
+设置窗口里可以改全部字段。Body 是 JSON 时可以按「格式化」排版。测试按钮会忽略运行时段，直接发一次请求。
 
 ```ini
 [Plugin]
-Interval=10000        ; default refresh interval (ms)
-ItemCount=2           ; number of [ItemN] sections
+Interval=10000
+ItemCount=1
 
 [Item0]
-Name=BTC Price        ; shown in TrafficMonitor menus
-Id=tmfetch_btc        ; unique id (letters / digits / underscore)
+Name=BTC Price
+Id=tmfetch_btc
 URL=https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd
 Method=GET
 Headers=Accept: application/json
-; or split: Header1=Accept: application/json   Header2=User-Agent: TM
-JsonPath=BTC: $$$.bitcoin.usd     ; literal "BTC: $" + $.bitcoin.usd
-Interval=30000                    ; per-item override (ms); 0 = use [Plugin] Interval
-Timeout=8000                      ; request timeout (ms)
-Body=                             ; optional request body (UTF-8) for POST/PUT
+JsonPath=BTC: $$$.bitcoin.usd
+Interval=30000
+Timeout=8000
+TimeZone=+08:00
+ActiveHours=08:00-18:00
+Body=
 ```
 
-Full example with multiple items: [`examples/TMFetchPlugin.ini`](examples/TMFetchPlugin.ini).
+`Interval` 和 `Timeout` 的单位是毫秒。项目的 `Interval` 为 0 时使用 `[Plugin]` 里的默认间隔。请求头也可以拆成 `Header1`、`Header2`。多行示例见 [`examples/DataRelay.ini`](examples/DataRelay.ini)，使用时保存为插件目录下的 `DataRelay.ini`。
 
-### Display template syntax
+### 显示模板
 
-The `JsonPath` field is the **only** value-formatting field. Write whatever
-text you want and inline `$.path.x` references; they're substituted with the
-value from the JSON response.
+`JsonPath` 是唯一的显示格式。取不到的路径显示为 `--`。模板为空时，任务栏显示响应正文。
 
-| Template                                  | Rendered                                            |
-| ----------------------------------------- | --------------------------------------------------- |
-| `BTC: $$$.bitcoin.usd`                    | `BTC: $65432.5`                                     |
-| `电量:$.battery.level%  状态:$.status`    | `电量:76%  状态:OK`                                 |
-| `电量:$.soc%\nF:$.front.psi R:$.rear.psi` | row 1 `电量:76%`, row 2 `F:230 R:240` (custom-draw) |
-| `★ $.stargazers_count`                    | `★ 4321`                                            |
-| `${$.bitcoin.usd}` _(legacy braces)_      | `65432.5`                                           |
-| _(empty)_                                 | raw response body                                   |
+| 模板 | 显示 |
+| --- | --- |
+| `BTC: $$$.bitcoin.usd` | `BTC: $65432.5` |
+| `电量:$.battery.level%  状态:$.status` | `电量:76%  状态:OK` |
+| `真人: $( $.sessions.total - $.sessions.bot )` | `真人: 4068` |
+| `电量:$.soc%\nF:$.front.psi R:$.rear.psi` | 第一行 `电量:76%`，第二行 `F:230 R:240` |
+| `${$.bitcoin.usd}` | `65432.5` |
 
-Rules:
+## 说明
 
--   `$.path.foo` is matched greedily; it stops at the first character that can’t
-    be part of a path (whitespace, punctuation other than `.`/`[`).
--   Inside brackets you can quote: `$.users[0]['display.name']`.
--   `..key` does a recursive descent and returns the first match.
--   `$$` emits a literal `$`. A bare `$` followed by something that isn't `.`,
-    `[`, or `{` is treated as a literal too (so `$5 dollars` works fine).
--   A path that doesn't resolve renders as `--`.
--   `\n` (or a real Enter in the options dialog) is preserved. When the
-    rendered output contains a newline, the plugin switches to custom-draw
-    mode and paints each line on its own row inside the item's slot.
+- 删除项目只会停用它。TrafficMonitor 缓存着 `IPluginItem*`，运行中不能销毁这些对象。
+- 名称和 ID 在创建后保持不变。调整顺序要重启后才反映到任务栏。
 
-## Notes
+## 许可
 
--   WinHTTP uses Windows' system proxy automatically.
--   All network I/O happens on a dedicated worker thread — TrafficMonitor's UI
-    thread is never blocked.
--   Items survive config reloads in-place: removing an item from the dialog
-    hides it but doesn't tear down the live `IPluginItem*` (TrafficMonitor caches
-    those pointers, so destroying them at runtime would crash the host).
-    Reordering / removing items takes effect cleanly after a restart.
+本仓库代码 [MIT](LICENSE)。
 
-## License
-
-MIT.
+`include/PluginInterface.h` 来自 TrafficMonitor，Copyright Zhong Yang。编辑框用的 Scintilla 是 Neil Hodgson 的，许可证在下载后的 `scintilla/License.txt`。

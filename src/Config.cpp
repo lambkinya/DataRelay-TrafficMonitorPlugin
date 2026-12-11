@@ -100,17 +100,20 @@ std::vector<std::wstring> ReadHeaders(const wchar_t* section, const std::wstring
 std::wstring IniPath(const std::wstring& configDir) {
     std::wstring p = configDir;
     if (!p.empty() && p.back() != L'\\' && p.back() != L'/') p += L'\\';
-    p += L"TMFetchPlugin.ini";
+    p += L"DataRelay.ini";
     return p;
 }
 
 void WriteSample(const std::wstring& iniPath) {
     // Write a UTF-16 LE BOM file so unicode comments/labels are preserved.
     std::wstring sample =
-        L"; TMFetchPlugin configuration. Prefer the in-app Options dialog\r\n"
+        L"; DataRelay configuration. Prefer the in-app Options dialog\r\n"
         L"; over hand-editing this file.\r\n"
         L"; In JsonPath, write free text plus '$.path' references.\r\n"
         L"; '$$' emits a literal '$'. '\\n' yields a newline in the output.\r\n"
+        L"; $( $.a - $.b ) evaluates +, -, *, / .\r\n"
+        L"; URL, headers and Body accept {{utc(start_of_day())}} and {{utc(end_of_day())}}.\r\n"
+        L"; TimeZone is empty (local) or +08:00. ActiveHours is empty (all day) or 08:00-18:00.\r\n"
         L";\r\n"
         L"[Plugin]\r\n"
         L"Interval=10000\r\n"
@@ -165,6 +168,8 @@ PluginConfig Load(const std::wstring& iniPath) {
         it.body        = strutil::WideToUtf8(UnescapeMultiline(body_w));
         it.interval_ms = ReadInt(section, L"Interval", 0, iniPath);
         it.timeout_ms  = ReadInt(section, L"Timeout",  8000, iniPath);
+        it.timezone    = strutil::Trim(ReadStr(section, L"TimeZone", L"", iniPath));
+        it.active_hours = strutil::Trim(ReadStr(section, L"ActiveHours", L"", iniPath));
 
         // Skip clearly-invalid entries.
         if (it.url.empty() || it.id.empty()) continue;
@@ -210,6 +215,8 @@ void Save(const std::wstring& iniPath, const PluginConfig& cfg) {
         setStr(sec, L"JsonPath",    EscapeMultiline(it.jsonpath));
         setInt(sec, L"Interval",    it.interval_ms);
         setInt(sec, L"Timeout",     it.timeout_ms);
+        setStr(sec, L"TimeZone",    it.timezone);
+        setStr(sec, L"ActiveHours", it.active_hours);
     }
     // Flush
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, iniPath.c_str());

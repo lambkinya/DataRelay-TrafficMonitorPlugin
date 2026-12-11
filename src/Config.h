@@ -17,6 +17,10 @@ struct ItemConfig {
     std::wstring jsonpath;
     int          interval_ms = 0;   // 0 = use global
     int          timeout_ms  = 8000;
+    // Empty timezone means the machine's local zone. Otherwise +08:00 / -05:30 / UTC.
+    std::wstring timezone;
+    // Empty means all day. Otherwise local HH:MM-HH:MM, end exclusive (08:00-18:00).
+    std::wstring active_hours;
 };
 
 struct PluginConfig {

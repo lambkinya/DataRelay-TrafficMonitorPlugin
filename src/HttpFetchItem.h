@@ -30,10 +30,12 @@ public:
     ItemConfig ConfigCopy() const;
 
     int  IntervalMs(int globalDefault) const;
-    bool DueForRefresh(std::chrono::steady_clock::time_point now) const;
+    bool DueForRefresh(std::chrono::steady_clock::time_point now, int globalDefault) const;
     void MarkRefreshed(std::chrono::steady_clock::time_point now);
     void SetValue(const std::wstring& v);
     void SetError(const std::wstring& msg);
+    // Outside ActiveHours: keep the template text and replace values with "--".
+    void ShowResting();
 
     // Live-update the item's configuration in-place (no realloc of the
     // IPluginItem object - TrafficMonitor holds raw pointers!).
@@ -61,7 +63,7 @@ private:
     // line per row. GetItemValueText() returns a flattened single-row
     // view of m_displayValue so TM still has something sensible to cache
     // / display in tooltips and menus.
-    std::wstring m_sampleValue;     // multi-line sample (placeholder=9999)
+    std::wstring m_sampleValue;     // width sample: 访客=999, 流量=99999, else 9999
     std::wstring m_displayValue;    // multi-line latest value
 
     std::atomic<bool> m_enabled{true};

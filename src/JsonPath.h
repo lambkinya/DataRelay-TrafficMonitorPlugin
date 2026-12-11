@@ -25,17 +25,24 @@ const nlohmann::json* Evaluate(const nlohmann::json& root, const std::string& pa
 //  - object/array: compact JSON dump
 std::string ValueToString(const nlohmann::json& v);
 
-// Render a template string, substituting every "${jsonpath}" occurrence with
-// the value extracted from `root` via Evaluate(). Unknown / not-found paths
-// are replaced with `missing`.
+// Render a template string.
+//   "$.path" and "${$.path}" are replaced with the JSON value.
+//   "$( expr )" evaluates +, -, *, / over numbers and $.path.
+//   A missing path, a non-number, or division by zero replaces that
+//   expression with `missing`.
 //
 // Examples:
 //   "电量:${$.x.a} 状态:${$.y.b}" -> "电量:80 状态:OK"
+//   "$( $.a - $.b )" -> "4068"
 //
 // `tpl` and the return value are UTF-8.
 std::string RenderTemplate(const nlohmann::json& root,
                            const std::string& tpl,
                            const std::string& missing = "--");
+
+// 任务栏宽度按这份示例文本计算。数值替换成一串 9：
+// 前面的字里有「访客」用 3 位，「流量」用 5 位，其余用 4 位。
+std::string RenderWidthSample(const std::string& tpl);
 
 // Returns true if `s` contains a "${...}" placeholder.
 bool IsTemplate(const std::string& s);

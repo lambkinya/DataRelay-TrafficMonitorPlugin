@@ -51,6 +51,14 @@ std::wstring FlattenToSingleLine(const std::wstring& s) {
     return out.substr(leading);
 }
 
+// 宽度示例。访客留 3 位，流量留 5 位，其它数值留 4 位。
+std::wstring DeriveSample(const std::wstring& tpl) {
+    if (tpl.empty()) return L"9999";
+    std::string rendered = jpath::RenderWidthSample(strutil::WideToUtf8(tpl));
+    auto out = NormalizeNewlines(strutil::Utf8ToWide(rendered));
+    return out.empty() ? std::wstring(L"9999") : out;
+}
+
 // Render the template with every "$.path" substituted by `placeholder`,
 // keeping any newlines the user put in.
 std::wstring DeriveDisplay(const std::wstring& tpl, const std::string& placeholder) {
@@ -77,7 +85,7 @@ const wchar_t* SnapshotReturn(const std::wstring& src) {
 HttpFetchItem::HttpFetchItem(const ItemConfig& cfg)
     : m_id(cfg.id), m_name(cfg.name.empty() ? cfg.id : cfg.name), m_cfg(cfg)
 {
-    m_sampleValue  = DeriveDisplay(cfg.jsonpath, "9999");
+    m_sampleValue  = DeriveSample(cfg.jsonpath);
     m_displayValue = DeriveDisplay(cfg.jsonpath, "--");
 }
 
@@ -166,11 +174,11 @@ int HttpFetchItem::IntervalMs(int globalDefault) const {
     return v;
 }
 
-bool HttpFetchItem::DueForRefresh(steady_clock::time_point now) const {
+bool HttpFetchItem::DueForRefresh(steady_clock::time_point now, int globalDefault) const {
     long long last = m_lastRefreshMs.load();
     if (last == 0) return true;
     auto now_ms = duration_cast<milliseconds>(now.time_since_epoch()).count();
-    return (now_ms - last) >= IntervalMs(/*globalDefault*/ 5000);
+    return (now_ms - last) >= IntervalMs(globalDefault);
 }
 
 void HttpFetchItem::MarkRefreshed(steady_clock::time_point now) {
@@ -190,6 +198,12 @@ void HttpFetchItem::SetError(const std::wstring& /*msg*/) {
     m_displayValue = L"--";
 }
 
+void HttpFetchItem::ShowResting() {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    std::wstring next = DeriveDisplay(m_cfg.jsonpath, "--");
+    if (m_displayValue != next) m_displayValue = std::move(next);
+}
+
 void HttpFetchItem::UpdateConfig(const ItemConfig& cfg) {
     std::lock_guard<std::mutex> lk(m_mtx);
     // Note: m_id and m_name are intentionally NOT mutated - TrafficMonitor
@@ -197,7 +211,7 @@ void HttpFetchItem::UpdateConfig(const ItemConfig& cfg) {
     m_cfg = cfg;
     m_cfg.id   = m_id;        // keep stable id
     m_cfg.name = m_name;      // keep stable name
-    m_sampleValue = DeriveDisplay(cfg.jsonpath, "9999");
+    m_sampleValue = DeriveSample(cfg.jsonpath);
     m_enabled.store(true, std::memory_order_relaxed);
     // Force a fresh refresh on next worker tick.
     m_lastRefreshMs.store(0);

@@ -1,5 +1,6 @@
 #include "HttpFetchPlugin.h"
 #include "HttpClient.h"
+#include "Expr.h"
 #include "JsonPath.h"
 #include "OptionsDialog.h"
 #include "StringUtil.h"
@@ -17,25 +18,35 @@ using nlohmann::json;
 
 namespace {
 
-constexpr const wchar_t* kPluginName        = L"TMFetchPlugin";
+constexpr const wchar_t* kPluginName        = L"DataRelay";
 constexpr const wchar_t* kPluginDescription =
     L"通用 HTTP/JSON 数据抓取插件。\r\n"
     L"按计时器请求任意 URL，用 JSONPath 自由模板（aaa:$.x.y）渲染结果，"
-    L"支持多行 \\n 自绘。配置见插件目录下的 TMFetchPlugin.ini。";
-constexpr const wchar_t* kPluginAuthor    = L"bestK";
+    L"支持多行 \\n 自绘。配置见插件目录下的 DataRelay.ini。";
+constexpr const wchar_t* kPluginAuthor    = L"lambkinya";
 constexpr const wchar_t* kPluginCopyright = L"MIT License";
-constexpr const wchar_t* kPluginVersion   = L"1.1.0";
-constexpr const wchar_t* kPluginUrl       = L"https://github.com/bestK/TMFetchPlugin";
+constexpr const wchar_t* kPluginVersion   = L"1.0.0";
+constexpr const wchar_t* kPluginUrl       = L"https://github.com/lambkinya/DataRelay-TrafficMonitorPlugin";
 
 void RefreshOne(HttpFetchItem& item) {
     const ItemConfig c = item.ConfigCopy();
 
+    expr::Clock clock;
+    std::wstring err;
+    if (!expr::MakeClock(c.timezone, clock, err)) {
+        item.SetValue(L"时区错误: " + err);
+        return;
+    }
+
     http::Request req;
-    req.url        = c.url;
     req.method     = c.method.empty() ? std::wstring(L"GET") : c.method;
-    req.headers    = c.headers;
-    req.body       = c.body;
     req.timeout_ms = c.timeout_ms > 0 ? c.timeout_ms : 8000;
+    // 展开失败就不要发请求。用 SetValue 把原因留在任务栏上；SetError 会把文字吞成 "--"。
+    if (!expr::ExpandRequest(c.url, c.headers, c.body, clock,
+                             req.url, req.headers, req.body, err)) {
+        item.SetValue(L"表达式错误: " + err);
+        return;
+    }
 
     http::Response resp = http::Fetch(req);
     if (!resp.ok) {
@@ -230,7 +241,21 @@ void HttpFetchPlugin::WorkerLoop() {
             if (m_stop.load()) return;
             if (!it->IsEnabled()) continue;
             int interval = it->IntervalMs(globalInterval);
-            if (it->DueForRefresh(now)) {
+            ItemConfig cfg = it->ConfigCopy();
+            std::wstring activeErr;
+            bool active = expr::IsActiveNow(cfg.active_hours, cfg.timezone, activeErr);
+            if (!activeErr.empty()) {
+                it->SetValue(L"配置错误: " + activeErr);
+                minWaitMs = std::min<long long>(minWaitMs, 5000);
+                continue;
+            }
+            // 时段外不请求。任务栏回到模板，数值换成 "--"。不记刷新时间，窗口一开就会再拉。
+            if (!active) {
+                it->ShowResting();
+                minWaitMs = std::min<long long>(minWaitMs, 1000);
+                continue;
+            }
+            if (it->DueForRefresh(now, globalInterval)) {
                 RefreshOne(*it);
                 it->MarkRefreshed(steady_clock::now());
                 minWaitMs = std::min<long long>(minWaitMs, interval);

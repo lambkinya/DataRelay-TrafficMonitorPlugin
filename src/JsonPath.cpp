@@ -1,5 +1,8 @@
 #include "JsonPath.h"
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <sstream>
 #include <variant>
 
@@ -183,27 +186,198 @@ size_t TryScanPath(const std::string& s, size_t start) {
     return advanced ? i : start;
 }
 
+// s[openParen] is '('. Returns the index just past the matching ')'.
+size_t FindMatchingParen(const std::string& s, size_t openParen) {
+    int depth = 0;
+    for (size_t i = openParen; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '\'' || c == '"') {
+            char q = c;
+            ++i;
+            while (i < s.size() && s[i] != q) ++i;
+            if (i >= s.size()) return std::string::npos;
+            continue;
+        }
+        if (c == '(') ++depth;
+        else if (c == ')') {
+            --depth;
+            if (depth == 0) return i + 1;
+        }
+    }
+    return std::string::npos;
+}
+
+bool NearlyIntegral(double v, long long& out) {
+    if (!std::isfinite(v) || std::fabs(v) > 9e15) return false;
+    long long n = std::llround(v);
+    double scale = std::fabs(v) > 1.0 ? std::fabs(v) : 1.0;
+    if (std::fabs(v - (double)n) > 1e-6 * scale) return false;
+    out = n;
+    return true;
+}
+
+std::string FormatNumber(double v) {
+    long long n = 0;
+    if (NearlyIntegral(v, n)) return std::to_string(n);
+    std::ostringstream oss;
+    oss.setf(std::ios::fixed);
+    oss << std::setprecision(6) << v;
+    std::string s = oss.str();
+    auto dot = s.find('.');
+    if (dot != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    if (s.empty() || s == "-") return "0";
+    return s;
+}
+
+// Arithmetic over JSON numbers. `$.path` that is missing or not a number fails the whole expression.
+bool EvalArith(const json& root, const std::string& expr, double& out) {
+    struct P {
+        const json& root;
+        const std::string& s;
+        size_t i = 0;
+        bool ok = true;
+
+        void skip() {
+            while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+        }
+        bool eat(char c) {
+            skip();
+            if (i < s.size() && s[i] == c) { ++i; return true; }
+            return false;
+        }
+        double expr0() {
+            double v = term();
+            while (ok) {
+                skip();
+                if (i >= s.size() || (s[i] != '+' && s[i] != '-')) break;
+                char op = s[i++];
+                double r = term();
+                if (!ok) return 0;
+                v = (op == '+') ? v + r : v - r;
+            }
+            return v;
+        }
+        double term() {
+            double v = unary();
+            while (ok) {
+                skip();
+                if (i >= s.size() || (s[i] != '*' && s[i] != '/')) break;
+                char op = s[i++];
+                double r = unary();
+                if (!ok) return 0;
+                if (op == '/' && r == 0.0) { ok = false; return 0; }
+                v = (op == '*') ? v * r : v / r;
+            }
+            return v;
+        }
+        double unary() {
+            skip();
+            if (i < s.size() && (s[i] == '+' || s[i] == '-')) {
+                char op = s[i++];
+                double v = unary();
+                return op == '-' ? -v : v;
+            }
+            return primary();
+        }
+        double primary() {
+            skip();
+            if (i >= s.size()) { ok = false; return 0; }
+            if (eat('(')) {
+                double v = expr0();
+                if (!eat(')')) ok = false;
+                return v;
+            }
+            if (s[i] == '$') {
+                size_t end = TryScanPath(s, i);
+                if (end <= i) { ok = false; return 0; }
+                std::string path = s.substr(i, end - i);
+                i = end;
+                const json* node = Evaluate(root, path);
+                if (!node || !node->is_number()) { ok = false; return 0; }
+                return node->get<double>();
+            }
+            size_t start = i;
+            if (s[i] == '+' || s[i] == '-') ++i;
+            bool any = false;
+            while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) { any = true; ++i; }
+            if (i < s.size() && s[i] == '.') {
+                ++i;
+                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) { any = true; ++i; }
+            }
+            if (!any) { ok = false; return 0; }
+            try {
+                return std::stod(s.substr(start, i - start));
+            } catch (...) {
+                ok = false;
+                return 0;
+            }
+        }
+    };
+
+    P p{root, expr};
+    double v = p.expr0();
+    p.skip();
+    if (!p.ok || p.i != expr.size() || !std::isfinite(v)) return false;
+    out = v;
+    return true;
+}
+
 } // namespace
 
 bool IsTemplate(const std::string& s) {
     for (size_t i = 0; i + 1 < s.size(); ++i) {
         if (s[i] == '$') {
             char c = s[i + 1];
-            if (c == '{' || c == '.' || c == '[') return true;
+            if (c == '(' || c == '{' || c == '.' || c == '[') return true;
         }
     }
     return false;
 }
 
-std::string RenderTemplate(const json& root, const std::string& tpl, const std::string& missing) {
+namespace {
+
+// `gap` is the literal text since the previous value. Match the nearest label.
+std::string WidthDigits(const std::string& gap) {
+    if (gap.find("流量") != std::string::npos) return "99999";
+    if (gap.find("访客") != std::string::npos) return "999";
+    return "9999";
+}
+
+template <typename MissingOf>
+std::string RenderImpl(const json& root, const std::string& tpl, MissingOf missingOf) {
     std::string out;
+    std::string gap;
     out.reserve(tpl.size());
     const size_t n = tpl.size();
     size_t i = 0;
+    auto emitMissing = [&]() {
+        out += missingOf(gap);
+        gap.clear();
+    };
     while (i < n) {
         // "$$" -> literal '$'
         if (tpl[i] == '$' && i + 1 < n && tpl[i + 1] == '$') {
-            out.push_back('$'); i += 2; continue;
+            out.push_back('$');
+            gap.push_back('$');
+            i += 2;
+            continue;
+        }
+        // "$( expr )" -> arithmetic. An unclosed expression replaces the rest of the template.
+        if (tpl[i] == '$' && i + 1 < n && tpl[i + 1] == '(') {
+            size_t end = FindMatchingParen(tpl, i + 1);
+            if (end == std::string::npos) {
+                emitMissing();
+                break;
+            }
+            double v = 0;
+            // end points just past the closing ')'.
+            if (!EvalArith(root, tpl.substr(i + 2, end - i - 3), v)) emitMissing();
+            else { out += FormatNumber(v); gap.clear(); }
+            i = end;
+            continue;
         }
         // "${...}" -> evaluate path inside braces
         if (tpl[i] == '$' && i + 1 < n && tpl[i + 1] == '{') {
@@ -211,7 +385,8 @@ std::string RenderTemplate(const json& root, const std::string& tpl, const std::
             if (end == std::string::npos) { out.append(tpl, i, n - i); break; }
             std::string path = tpl.substr(i + 2, end - (i + 2));
             const json* node = Evaluate(root, path);
-            out += node ? ValueToString(*node) : missing;
+            if (node) { out += ValueToString(*node); gap.clear(); }
+            else emitMissing();
             i = end + 1;
             continue;
         }
@@ -221,14 +396,28 @@ std::string RenderTemplate(const json& root, const std::string& tpl, const std::
             if (end > i) {
                 std::string path = tpl.substr(i, end - i);
                 const json* node = Evaluate(root, path);
-                out += node ? ValueToString(*node) : missing;
+                if (node) { out += ValueToString(*node); gap.clear(); }
+                else emitMissing();
                 i = end;
                 continue;
             }
         }
-        out.push_back(tpl[i++]);
+        out.push_back(tpl[i]);
+        gap.push_back(tpl[i]);
+        ++i;
     }
     return out;
+}
+
+} // namespace
+
+std::string RenderTemplate(const json& root, const std::string& tpl, const std::string& missing) {
+    return RenderImpl(root, tpl, [&](const std::string&) { return missing; });
+}
+
+std::string RenderWidthSample(const std::string& tpl) {
+    json empty = json::object();
+    return RenderImpl(empty, tpl, [](const std::string& gap) { return WidthDigits(gap); });
 }
 
 std::string ValueToString(const json& v) {

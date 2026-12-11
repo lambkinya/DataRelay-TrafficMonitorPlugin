@@ -38,18 +38,18 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item build\Release\TMFetchPlugin.dll "dist\TMFetchPlugin-${{ matrix.label }}.dll"
-          Get-Item "dist\TMFetchPlugin-${{ matrix.label }}.dll" | Format-List Name, Length
+          Copy-Item build\Release\DataRelay.dll "dist\DataRelay-${{ matrix.label }}.dll"
+          Get-Item "dist\DataRelay-${{ matrix.label }}.dll" | Format-List Name, Length
 
       - name: Upload as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TMFetchPlugin-${{ matrix.label }}
-          path: dist/TMFetchPlugin-${{ matrix.label }}.dll
+          name: DataRelay-${{ matrix.label }}
+          path: dist/DataRelay-${{ matrix.label }}.dll
           if-no-files-found: error
 
       - name: Attach to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/TMFetchPlugin-${{ matrix.label }}.dll
+          files: dist/DataRelay-${{ matrix.label }}.dll
